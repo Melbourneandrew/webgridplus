@@ -1,4 +1,5 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { Effect } from "effect";
+import { PictureStore, runWithPictureStore } from "./picture-store";
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 
@@ -23,6 +24,11 @@ export function pictureContentType(bytes: Uint8Array): string | null {
 
 export async function saveProfilePicture(fileName: string, data: ArrayBuffer, contentType: string) {
   const name = randomUUID() + "-" + sanitizeProfilePictureFileName(fileName);
-  await getCloudflareContext().env.PROFILE_PICTURES.put(name, data, { httpMetadata: { contentType } });
-  return "/profile-pictures/" + name;
+  return runWithPictureStore(
+    Effect.gen(function* () {
+      const store = yield* PictureStore;
+      yield* store.put(name, data, contentType);
+      return "/profile-pictures/" + name;
+    }),
+  );
 }

@@ -11,6 +11,12 @@ The initial restricted backup on Hetzner is
 `/var/backups/webgridplus/20261206T004131Z`. Use the separately timestamped
 final cutover snapshot for reconciliation and retain both backups.
 
+## Request services
+
+The Next.js handlers retain their Promise interfaces. The application resolves D1 and R2 bindings inside the active request and supplies them to Effect services. Database queries retain the original atomic D1 batches. The refresh workflow uses typed lookup, signing and rotation failures. It never stores a token or logs its contents. Cookie names, expiry windows and storage formats are unchanged.
+
+Run `npm run effect:source` for a local checkout of the official source tag matching the pinned dependency. See [Effect v4](https://effect.website/docs/v4/getting-started) for the runtime and service conventions. `npm run verify` checks formatting of the ported server modules, lint, TypeScript, unit and migration tests, and the OpenNext build and browser smoke tests.
+
 ## Cloudflare Workers
 
 Use Node 22 and npm ci. Copy .dev.vars.example to .dev.vars for local Next.js

@@ -23,11 +23,14 @@
     "db:seed": "tsx src/infrastructure/db/seed.ts",
     "prepare": "husky",
     "precommit": "npm run typecheck && npm run test:unit",
-    "verify": "npm run typecheck && npm run test:unit && npm run test:migration && npm run build:cf && npm run test:e2e:smoke",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test:unit && npm run test:migration && npm run build:cf && npm run test:e2e:smoke",
     "build:cf": "NEXT_PUBLIC_APP_URL=https://webgridplus.com opennextjs-cloudflare build",
     "preview": "wrangler dev --local",
     "db:prepare": "wrangler d1 migrations apply DB --local && wrangler d1 execute DB --local --file scripts/seed-local.sql",
-    "test:migration": "python3 -B -m unittest discover -s tests/migration"
+    "test:migration": "python3 -B -m unittest discover -s tests/migration",
+    "effect:source": "bash scripts/effect-source.sh",
+    "format:port": "prettier --write src/infrastructure/db/client.ts \"src/infrastructure/db/repositories/*.ts\" \"src/infrastructure/storage/**/*.ts\" \"src/services/auth/*.ts\"",
+    "format:check": "prettier --check src/infrastructure/db/client.ts \"src/infrastructure/db/repositories/*.ts\" \"src/infrastructure/storage/**/*.ts\" \"src/services/auth/*.ts\""
   },
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261203.1",
@@ -43,6 +46,7 @@
     "dotenv": "^17.3.0",
     "drizzle-kit": "^0.31.0",
     "drizzle-orm": "^0.45.2",
+    "effect": "4.2.0",
     "jose": "^6.2.8",
     "next": "^15.5.29",
     "react": "^18.3.1",
@@ -63,9 +67,10 @@
     "husky": "^9.1.7",
     "jsdom": "^29.1.1",
     "postcss": "^8.4.49",
+    "prettier": "^3.10.2",
     "tailwindcss": "^3.4.15",
     "tsx": "^4.20.2",
-    "typescript": "~5.6.2",
+    "typescript": "~5.9.3",
     "vitest": "^2.1.1"
   }
 }

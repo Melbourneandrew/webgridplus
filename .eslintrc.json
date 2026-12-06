@@ -1,3 +1,27 @@
 {
-  "extends": ["next/core-web-vitals"]
+  "extends": [
+    "next/core-web-vitals"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/infrastructure/db/client.ts",
+        "src/infrastructure/db/repositories/*.ts",
+        "src/infrastructure/storage/*.ts",
+        "src/services/auth/refresh-session.ts"
+      ],
+      "plugins": [
+        "@typescript-eslint"
+      ],
+      "parserOptions": {
+        "project": "./tsconfig.json"
+      },
+      "rules": {
+        "@typescript-eslint/no-explicit-any": "error",
+        "@typescript-eslint/no-floating-promises": "error",
+        "@typescript-eslint/consistent-type-imports": "error",
+        "no-console": "error"
+      }
+    }
+  ]
 }

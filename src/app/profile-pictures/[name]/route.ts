@@ -1,9 +1,12 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { Effect } from "effect";
+import { PictureStore, runWithPictureStore } from "@/infrastructure/storage/picture-store";
 
 export async function GET(_: Request, { params }: { params: Promise<{ name: string }> }) {
   const { name } = await params;
   if (!/^[a-zA-Z0-9._-]+$/.test(name)) return new Response(null, { status: 404 });
-  const object = await getCloudflareContext().env.PROFILE_PICTURES.get(name);
+  const object = await runWithPictureStore(
+    Effect.flatMap(PictureStore, (store) => store.get(name)),
+  );
   if (!object) return new Response(null, { status: 404 });
   return new Response(object.body, {
     headers: {
