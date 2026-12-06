@@ -214,3 +214,52 @@ test("concurrent refresh retries converge and stop after the grace period", asyn
   expect((await request.post("/api/auth/logout", { headers: { cookie: `wgp_refresh=${successor}` } })).ok()).toBe(true);
   expect(new URL((await retry(successor)).headers().location).pathname).toBe("/login");
 });
+
+test("a delayed invalid refresh preserves the current cookies until explicit logout", async ({
+  request,
+}) => {
+  const signup = await request.post("/api/auth/signup", {
+    data: {
+      email: `delayed-${crypto.randomUUID()}@example.test`,
+      password: "synthetic-test-passphrase",
+      displayName: "Delayed refresh",
+    },
+  });
+  expect(signup.ok()).toBe(true);
+
+  const authCookies = async () => {
+    const { cookies } = await request.storageState();
+    return new Map(
+      cookies
+        .filter(({ name }) => name === "wgp_access" || name === "wgp_refresh")
+        .map(({ name, value }) => [name, value]),
+    );
+  };
+  const original = (await authCookies()).get("wgp_refresh");
+  expect(Boolean(original)).toBe(true);
+  const refreshPath = "/api/auth/refresh?returnTo=/play";
+  // Two successful rotations put the original outside the predecessor retry window.
+  for (let index = 0; index < 2; index++) {
+    const rotation = await request.get(refreshPath, { maxRedirects: 0 });
+    expect(rotation.status()).toBe(307);
+    expect(new URL(rotation.headers().location).pathname).toBe("/play");
+  }
+  const current = await authCookies();
+  expect(current.size).toBe(2);
+  expect(current.get("wgp_refresh") !== original).toBe(true);
+
+  const delayed = await request.get(refreshPath, {
+    headers: { cookie: `wgp_refresh=${original}` },
+    maxRedirects: 0,
+  });
+  expect(delayed.status()).toBe(307);
+  expect(new URL(delayed.headers().location).pathname).toBe("/login");
+  expect(delayed.headersArray().some(({ name }) => name.toLowerCase() === "set-cookie")).toBe(false);
+  const afterDelay = await authCookies();
+  for (const [name, value] of current) {
+    expect(afterDelay.get(name) === value).toBe(true);
+  }
+
+  expect((await request.post("/api/auth/logout")).ok()).toBe(true);
+  expect((await authCookies()).size).toBe(0);
+});

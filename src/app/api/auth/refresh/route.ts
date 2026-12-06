@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  deleteAuthCookies,
   REFRESH_COOKIE_NAME,
   refreshAuthSession,
   setAuthCookies,
@@ -15,8 +14,8 @@ export async function GET(request: NextRequest) {
   const refreshToken = request.cookies.get(REFRESH_COOKIE_NAME)?.value;
   const refreshed = refreshToken ? await refreshAuthSession(refreshToken) : null;
   const response = NextResponse.redirect(new URL(refreshed ? returnTo : "/login", request.url));
+  // An older refresh can finish after a newer rotation or sign-in. Only logout expires cookies.
   if (refreshed) setAuthCookies(response, refreshed.tokens);
-  else deleteAuthCookies(response);
   response.headers.set("Cache-Control", "no-store");
   return response;
 }
