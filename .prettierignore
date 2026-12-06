@@ -1,0 +1,9 @@
+.agent-sources
+.next
+.open-next
+.wrangler
+node_modules
+package-lock.json
+coverage
+test-results
+public

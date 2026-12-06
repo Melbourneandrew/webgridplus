@@ -1,3 +1,5 @@
+import { Effect } from "effect";
+import { refreshSession } from "./refresh-session";
 import { createHmac, randomBytes, randomUUID } from "crypto";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
@@ -28,24 +30,8 @@ import {
   REFRESH_TTL_SECONDS,
 } from "./tokens";
 
-export type AuthenticatedUser = {
-  id: string;
-  displayName: string;
-  email: string;
-};
-
-type TokenPair = {
-  accessToken: string;
-  accessExpiresAt: Date;
-  refreshToken: string;
-  refreshExpiresAt: Date;
-};
-
-type RefreshResult = {
-  user: AuthenticatedUser;
-  tokens: TokenPair;
-} | null;
-
+import type { AuthenticatedUser, RefreshResult, TokenPair } from "./session-types";
+export type { AuthenticatedUser } from "./session-types";
 const REFRESH_RETRY_MS = 10_000;
 
 function retrySince() {
@@ -72,11 +58,16 @@ const JWT_ISSUER = "webgridplus";
 const JWT_AUDIENCE = "webgridplus";
 function jwtSecret() {
   const secret = getCloudflareContext().env.SESSION_SECRET;
-  if (typeof secret !== "string" || secret.length < 32) throw new Error("SESSION_SECRET is missing or too short");
+  if (typeof secret !== "string" || secret.length < 32)
+    throw new Error("SESSION_SECRET is missing or too short");
   return new TextEncoder().encode(secret);
 }
 
-async function issueAccessToken(user: AuthenticatedUser, issuedAt = Math.floor(Date.now() / 1000), jti: string = randomUUID()) {
+async function issueAccessToken(
+  user: AuthenticatedUser,
+  issuedAt = Math.floor(Date.now() / 1000),
+  jti: string = randomUUID(),
+) {
   return new SignJWT({ email: user.email, displayName: user.displayName })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(user.id)
@@ -134,46 +125,24 @@ async function createAuthSession(user: AuthenticatedUser) {
   return tokens;
 }
 
-export async function refreshAuthSession(refreshToken: string): Promise<RefreshResult> {
-  const oldHash = hashAuthToken(refreshToken);
-  const successor = deriveToken("successor", refreshToken);
-  const successorHash = hashAuthToken(successor);
-
-  async function tokensFor(user: AuthenticatedUser, rotatedAt: Date, refreshExpiresAt: Date): Promise<TokenPair> {
-    const issuedAt = Math.floor(rotatedAt.getTime() / 1000);
-    return {
-      accessToken: await issueAccessToken(user, issuedAt, deriveToken("access-jti", successor)),
-      accessExpiresAt: new Date((issuedAt + ACCESS_TTL_SECONDS) * 1000),
-      refreshToken: successor,
-      refreshExpiresAt,
-    };
-  }
-
-  const current = await findRefreshSession(oldHash);
-  if (current) {
-    const rotatedAt = new Date();
-    const tokens = await tokensFor(current.user, rotatedAt, current.refreshExpiresAt);
-    if (await rotateSession(oldHash, {
-      accessTokenHash: hashAuthToken(tokens.accessToken),
-      accessExpiresAt: tokens.accessExpiresAt,
-      refreshTokenHash: successorHash,
-      rotatedAt,
-    })) return { user: current.user, tokens };
-  }
-
-  // A concurrent request may already have rotated this predecessor. A retry
-  // never writes, extends the grace period, or revives a revoked session.
-  const winner = await findRefreshSession(successorHash, retrySince());
-  if (!winner) return null;
-  const tokens = await tokensFor(winner.user, winner.rotatedAt, winner.refreshExpiresAt);
-  return hashAuthToken(tokens.accessToken) === winner.accessTokenHash ? { user: winner.user, tokens } : null;
+export function refreshAuthSession(refreshToken: string): Promise<RefreshResult> {
+  return Effect.runPromise(
+    refreshSession(refreshToken, {
+      deriveToken,
+      issueAccessToken,
+      retrySince,
+      findRefreshSession,
+      rotateSession,
+    }),
+  );
 }
 
 export async function revokeAuthSession(accessToken?: string, refreshToken?: string) {
-  if (refreshToken) await destroySessionByTokenHash(hashAuthToken(refreshToken), {
-    hash: hashAuthToken(deriveToken("successor", refreshToken)),
-    since: retrySince(),
-  });
+  if (refreshToken)
+    await destroySessionByTokenHash(hashAuthToken(refreshToken), {
+      hash: hashAuthToken(deriveToken("successor", refreshToken)),
+      since: retrySince(),
+    });
   else if (accessToken) await destroySessionByTokenHash(hashAuthToken(accessToken));
 }
 
@@ -190,7 +159,8 @@ export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
       !payload.sub ||
       typeof payload.email !== "string" ||
       typeof payload.displayName !== "string"
-    ) return null;
+    )
+      return null;
     return { id: payload.sub, email: payload.email, displayName: payload.displayName };
   } catch {
     return null;
@@ -214,5 +184,9 @@ export async function login(input: { email: string; password: string }) {
   const user = await verifyPassword(normalizeEmail(input.email), input.password);
   if (!user) return { ok: false as const, error: "Invalid email/password" };
   const authenticatedUser = toAuthenticatedUser(user);
-  return { ok: true as const, user: authenticatedUser, tokens: await createAuthSession(authenticatedUser) };
+  return {
+    ok: true as const,
+    user: authenticatedUser,
+    tokens: await createAuthSession(authenticatedUser),
+  };
 }

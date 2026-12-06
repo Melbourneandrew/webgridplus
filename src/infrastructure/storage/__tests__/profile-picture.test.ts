@@ -1,8 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { pictureContentType, sanitizeProfilePictureFileName, saveProfilePicture } from "../profile-picture";
+import {
+  pictureContentType,
+  sanitizeProfilePictureFileName,
+  saveProfilePicture,
+} from "../profile-picture";
 
-const { put } = vi.hoisted(() => ({ put: vi.fn() }));
+const { put } = vi.hoisted(() => ({ put: vi.fn(async () => undefined) }));
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: () => ({ env: { PROFILE_PICTURES: { put } } }),
 }));
@@ -22,7 +26,16 @@ describe("profile picture storage", () => {
     const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
     const url = await saveProfilePicture("../../avatar.png", data, "image/png");
     expect(url).toMatch(/^\/profile-pictures\/[0-9a-f-]+-avatar\.png$/);
-    expect(put).toHaveBeenCalledWith(url.split("/").pop(), data, { httpMetadata: { contentType: "image/png" } });
+    expect(put).toHaveBeenCalledWith(url.split("/").pop(), data, {
+      httpMetadata: { contentType: "image/png" },
+    });
+  });
+
+  it("redacts errors from object storage", async () => {
+    put.mockRejectedValueOnce(new Error("private-storage-detail"));
+    await expect(
+      saveProfilePicture("avatar.png", new ArrayBuffer(1), "image/png"),
+    ).rejects.toMatchObject({ _tag: "PictureStorageFailure", operation: "put" });
   });
 
   it("recognizes raster image signatures and rejects active content", () => {
