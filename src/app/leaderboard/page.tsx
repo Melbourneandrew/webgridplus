@@ -6,9 +6,9 @@ import { gameModes, type GameModeName } from "@/domain/game/modes";
 import { GameModeTabs } from "@/features/game/components/game-mode-tabs";
 
 interface SearchParams {
-  searchParams?: {
+  searchParams: Promise<{
     mode?: string;
-  };
+  }>;
 }
 
 export const metadata: Metadata = {
@@ -23,7 +23,7 @@ export default async function LeaderboardPage({
 }: SearchParams) {
   noStore();
   const mode =
-    searchParams?.mode === "blitz" ? "blitz" : ("regular" as GameModeName);
+    (await searchParams).mode === "blitz" ? "blitz" : ("regular" as GameModeName);
   const rows = await getLeaderboardPage(mode);
 
   return (

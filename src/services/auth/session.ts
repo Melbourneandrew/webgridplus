@@ -11,7 +11,7 @@ import {
   rotateSession,
   verifyPassword,
 } from "@/infrastructure/db/repositories/user-repository";
-import { ENV } from "@/lib/env";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { normalizeEmail } from "./identity";
 export {
   ACCESS_COOKIE_NAME,
@@ -62,7 +62,11 @@ function expiresIn(seconds: number) {
 
 const JWT_ISSUER = "webgridplus";
 const JWT_AUDIENCE = "webgridplus";
-const jwtSecret = new TextEncoder().encode(ENV.SESSION_SECRET);
+function jwtSecret() {
+  const secret = getCloudflareContext().env.SESSION_SECRET;
+  if (typeof secret !== "string" || secret.length < 32) throw new Error("SESSION_SECRET is missing or too short");
+  return new TextEncoder().encode(secret);
+}
 
 async function issueAccessToken(user: AuthenticatedUser) {
   return new SignJWT({ email: user.email, displayName: user.displayName })
@@ -73,7 +77,7 @@ async function issueAccessToken(user: AuthenticatedUser) {
     .setJti(randomUUID())
     .setIssuedAt()
     .setExpirationTime(`${ACCESS_TTL_SECONDS}s`)
-    .sign(jwtSecret);
+    .sign(jwtSecret());
 }
 
 async function issueTokenPair(user: AuthenticatedUser): Promise<TokenPair> {
@@ -159,10 +163,10 @@ export async function revokeAuthSession(accessToken?: string, refreshToken?: str
 }
 
 export async function getCurrentUser(): Promise<AuthenticatedUser | null> {
-  const accessToken = cookies().get(ACCESS_COOKIE_NAME)?.value;
+  const accessToken = (await cookies()).get(ACCESS_COOKIE_NAME)?.value;
   if (!accessToken) return null;
   try {
-    const { payload } = await jwtVerify(accessToken, jwtSecret, {
+    const { payload } = await jwtVerify(accessToken, jwtSecret(), {
       algorithms: ["HS256"],
       issuer: JWT_ISSUER,
       audience: JWT_AUDIENCE,

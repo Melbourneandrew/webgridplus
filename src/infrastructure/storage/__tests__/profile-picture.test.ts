@@ -1,23 +1,11 @@
 // @vitest-environment node
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  sanitizeProfilePictureFileName,
-  saveProfilePicture,
-} from "../profile-picture";
+import { describe, expect, it, vi } from "vitest";
+import { pictureContentType, sanitizeProfilePictureFileName, saveProfilePicture } from "../profile-picture";
 
-const temporaryDirectories: string[] = [];
-
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await Promise.all(
-    temporaryDirectories.splice(0).map((directory) =>
-      fs.rm(directory, { recursive: true, force: true }),
-    ),
-  );
-});
+const { put } = vi.hoisted(() => ({ put: vi.fn() }));
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: () => ({ env: { PROFILE_PICTURES: { put } } }),
+}));
 
 describe("profile picture storage", () => {
   it("removes path traversal from client-provided names", () => {
@@ -26,34 +14,20 @@ describe("profile picture storage", () => {
   });
 
   it("normalizes unsafe filename characters", () => {
-    expect(sanitizeProfilePictureFileName("my profile (final).png")).toBe(
-      "my-profile--final-.png",
-    );
+    expect(sanitizeProfilePictureFileName("my profile (final).png")).toBe("my-profile--final-.png");
     expect(sanitizeProfilePictureFileName("///")).toBe("upload");
   });
 
-  it("writes bytes below the public profile-pictures directory", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "webgridplus-picture-"));
-    temporaryDirectories.push(root);
-    vi.spyOn(process, "cwd").mockReturnValue(root);
-
-    const bytes = Buffer.from("image bytes");
-    const url = await saveProfilePicture("avatar.png", bytes);
-
+  it("writes the supplied data to R2 under the name in the returned URL", async () => {
+    const data = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]).buffer;
+    const url = await saveProfilePicture("../../avatar.png", data, "image/png");
     expect(url).toMatch(/^\/profile-pictures\/[0-9a-f-]+-avatar\.png$/);
-    expect(await fs.readFile(path.join(root, "public", url))).toEqual(bytes);
+    expect(put).toHaveBeenCalledWith(url.split("/").pop(), data, { httpMetadata: { contentType: "image/png" } });
   });
 
-  it("cannot write outside the public profile-pictures directory", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "webgridplus-picture-"));
-    temporaryDirectories.push(root);
-    vi.spyOn(process, "cwd").mockReturnValue(root);
-
-    const url = await saveProfilePicture("../../outside.png", Buffer.from("safe"));
-
-    expect(url).toContain("/profile-pictures/");
-    await expect(fs.stat(path.join(root, "outside.png"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+  it("recognizes raster image signatures and rejects active content", () => {
+    expect(pictureContentType(Uint8Array.of(255, 216, 255, 224))).toBe("image/jpeg");
+    expect(pictureContentType(new TextEncoder().encode("<svg></svg>"))).toBeNull();
+    expect(pictureContentType(new TextEncoder().encode("<script>"))).toBeNull();
   });
 });

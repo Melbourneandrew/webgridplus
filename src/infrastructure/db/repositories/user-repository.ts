@@ -1,15 +1,15 @@
 import { randomUUID } from "crypto";
-import { eq, or } from "drizzle-orm";
+import { and, eq, gt, or } from "drizzle-orm";
 import { hashPassword, verifyPasswordHash } from "@/services/auth/passwords";
-import { db } from "../client";
+import { getDb } from "../client";
 import { profiles, sessions, users } from "../schema";
 
 export async function getUserByEmail(email: string) {
-  return await db.select().from(users).where(eq(users.email, email)).get();
+  return await getDb().select().from(users).where(eq(users.email, email)).get();
 }
 
 export async function getUserById(id: string) {
-  return await db.select().from(users).where(eq(users.id, id)).get();
+  return await getDb().select().from(users).where(eq(users.id, id)).get();
 }
 
 export async function createUser(params: {
@@ -21,22 +21,23 @@ export async function createUser(params: {
   const id = randomUUID();
 
   try {
-    db.transaction((tx) => {
-      tx.insert(users).values({
+    const db = getDb();
+    await db.batch([
+      db.insert(users).values({
         id,
         displayName: params.displayName,
         email: params.email,
         passwordHash: hashed,
         createdAt: new Date(),
-      }).run();
-      tx.insert(profiles).values({
+      }),
+      db.insert(profiles).values({
         id,
         displayName: params.displayName,
         createdAt: new Date(),
-      }).run();
-    });
+      }),
+    ]);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) {
+    if (await getUserByEmail(params.email)) {
       return null;
     }
     throw error;
@@ -61,7 +62,7 @@ export async function createSession(params: {
   refreshTokenHash: string;
   refreshExpiresAt: Date;
 }) {
-  db.insert(sessions)
+  await getDb().insert(sessions)
     .values({
       ...params,
       createdAt: new Date(),
@@ -71,7 +72,7 @@ export async function createSession(params: {
 }
 
 export async function getAccessSessionUser(accessTokenHash: string) {
-  const session = await db.select().from(sessions).where(eq(sessions.accessTokenHash, accessTokenHash)).get();
+  const session = await getDb().select().from(sessions).where(eq(sessions.accessTokenHash, accessTokenHash)).get();
   if (!session || session.accessExpiresAt <= new Date() || session.refreshExpiresAt <= new Date()) {
     return null;
   }
@@ -79,7 +80,7 @@ export async function getAccessSessionUser(accessTokenHash: string) {
 }
 
 export async function getRefreshSessionUser(refreshTokenHash: string) {
-  const session = db.select().from(sessions).where(eq(sessions.refreshTokenHash, refreshTokenHash)).get();
+  const session = await getDb().select().from(sessions).where(eq(sessions.refreshTokenHash, refreshTokenHash)).get();
   if (!session || session.refreshExpiresAt <= new Date()) return null;
   return getUserById(session.userId);
 }
@@ -88,30 +89,29 @@ export async function rotateSession(
   refreshTokenHash: string,
   tokens: { accessTokenHash: string; accessExpiresAt: Date; refreshTokenHash: string }
 ) {
-  const userId = db.transaction((tx) => {
-    const session = tx.select().from(sessions).where(eq(sessions.refreshTokenHash, refreshTokenHash)).get();
-    if (!session || session.refreshExpiresAt <= new Date()) return null;
-    tx.update(sessions)
-      .set({ ...tokens, rotatedAt: new Date() })
-      .where(eq(sessions.id, session.id))
-      .run();
-    return session.userId;
-  });
-  return userId ? getUserById(userId) : null;
+  // The old hash and expiry are checked by the write itself. Across isolates,
+  // only one caller can exchange a given refresh token.
+  const now = new Date();
+  const row = await getDb().update(sessions)
+    .set({ ...tokens, rotatedAt: now })
+    .where(and(eq(sessions.refreshTokenHash, refreshTokenHash), gt(sessions.refreshExpiresAt, now)))
+    .returning({ userId: sessions.userId })
+    .get();
+  return row ? getUserById(row.userId) : null;
 }
 
 export async function destroySessionByTokenHash(tokenHash: string) {
-  db.delete(sessions)
+  await getDb().delete(sessions)
     .where(or(eq(sessions.accessTokenHash, tokenHash), eq(sessions.refreshTokenHash, tokenHash)))
     .run();
 }
 
 export async function getProfile(userId: string) {
-  return db.select().from(profiles).where(eq(profiles.id, userId)).get();
+  return getDb().select().from(profiles).where(eq(profiles.id, userId)).get();
 }
 
 export async function upsertProfilePicture(userId: string, profilePicture: string) {
-  db
+  await getDb()
     .update(profiles)
     .set({ profilePicture })
     .where(eq(profiles.id, userId))

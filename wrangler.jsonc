@@ -1,0 +1,65 @@
+{
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "limits": {
+    "cpu_ms": 30000
+  },
+  "name": "webgridplus-staging",
+  "workers_dev": true,
+  "preview_urls": false,
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "webgridplus-staging"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "webgridplus-staging",
+      "database_id": "95788d40-768c-4370-87f5-4f070d2b3b9e",
+      "migrations_dir": "src/infrastructure/db/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PROFILE_PICTURES",
+      "bucket_name": "webgridplus-pictures-staging"
+    }
+  ],
+  "env": {
+    "production": {
+      "name": "webgridplus-production",
+      "workers_dev": false,
+      "preview_urls": false,
+      "services": [
+        {
+          "binding": "WORKER_SELF_REFERENCE",
+          "service": "webgridplus-production"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "webgridplus-production",
+          "database_id": "eb546268-aaf2-41fd-a9d3-b8421f690b5a",
+          "migrations_dir": "src/infrastructure/db/migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "PROFILE_PICTURES",
+          "bucket_name": "webgridplus-pictures-production"
+        }
+      ]
+    }
+  }
+}

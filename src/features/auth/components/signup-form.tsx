@@ -21,10 +21,10 @@ export function SignupForm() {
       body: JSON.stringify({ displayName, email, password }),
       headers: { "content-type": "application/json" },
     });
-    const payload = await response.json();
-
     if (!response.ok) {
-      setError(payload.error ?? "Error creating account");
+      const payload: unknown = await response.json().catch(() => null);
+      setError(payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error : "Error creating account");
     } else {
       // The root layout is rendered from the HttpOnly session cookie. A document
       // navigation guarantees the first authenticated screen includes that state.

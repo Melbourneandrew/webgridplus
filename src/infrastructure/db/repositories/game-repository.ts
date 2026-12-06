@@ -1,11 +1,11 @@
 import { and, avg, count, desc, eq, sql } from "drizzle-orm";
-import { db } from "../client";
+import { getDb } from "../client";
 import { gameTypes, playedGames, profileStats, profiles } from "../schema";
 
 const toNumber = (value: unknown) => Number(value as string | number | null);
 
 export async function getGameTypeIdByName(typeName: string) {
-  const row = await db
+  const row = await getDb()
     .select({ id: gameTypes.id })
     .from(gameTypes)
     .where(eq(gameTypes.typeName, typeName))
@@ -14,7 +14,7 @@ export async function getGameTypeIdByName(typeName: string) {
 }
 
 export async function getRankForPlayedGame(playedGameId: number, gameTypeId: number) {
-  const row = db
+  const row = await getDb()
     .select({
       rank: sql<number>`1 + (
         SELECT COUNT(*)
@@ -32,19 +32,41 @@ export async function getRankForPlayedGame(playedGameId: number, gameTypeId: num
 }
 
 export async function addPlayedGame(userId: string, gameTypeId: number, bps: number) {
-  const row = db
-    .insert(playedGames)
-    .values({ userId, gameTypeId, bps, playedAt: new Date() })
-    .returning({ id: playedGames.id, userId: playedGames.userId, gameTypeId: playedGames.gameTypeId })
-    .get();
-
-  if (!row) return null;
-  await refreshProfileStats(userId, gameTypeId);
-  return row;
+  const db = getDb();
+  const now = new Date();
+  const [rows] = await db.batch([
+    db.insert(playedGames)
+      .values({ userId, gameTypeId, bps, playedAt: now })
+      .returning({ id: playedGames.id, userId: playedGames.userId, gameTypeId: playedGames.gameTypeId }),
+    // Derive stats in the same atomic D1 batch as the new game so two submissions
+    // cannot overwrite the aggregate with a result from an older snapshot.
+    db.insert(profileStats).values({
+      profileId: userId,
+      gameTypeId,
+      rank: sql`(SELECT place FROM (
+        SELECT user_id, ROW_NUMBER() OVER (ORDER BY MAX(bps) DESC, user_id) AS place
+        FROM played_games WHERE game_type_id = ${gameTypeId} GROUP BY user_id
+      ) WHERE user_id = ${userId})`,
+      highestScore: sql`(SELECT MAX(bps) FROM played_games WHERE user_id = ${userId} AND game_type_id = ${gameTypeId})`,
+      averageScore: sql`(SELECT AVG(bps) FROM played_games WHERE user_id = ${userId} AND game_type_id = ${gameTypeId})`,
+      totalGamesPlayed: sql`(SELECT COUNT(*) FROM played_games WHERE user_id = ${userId} AND game_type_id = ${gameTypeId})`,
+      updatedAt: now,
+    }).onConflictDoUpdate({
+      target: [profileStats.profileId, profileStats.gameTypeId],
+      set: {
+        rank: sql`excluded.rank`,
+        highestScore: sql`excluded.highest_score`,
+        averageScore: sql`excluded.average_score`,
+        totalGamesPlayed: sql`excluded.total_games_played`,
+        updatedAt: now,
+      },
+    }),
+  ]);
+  return rows[0] ?? null;
 }
 
 export async function getLeaderboardRows(gameTypeId: number, limit = 100) {
-  const rows = db
+  const rows = await getDb()
     .select({
       id: playedGames.id,
       userId: playedGames.userId,
@@ -64,7 +86,7 @@ export async function getLeaderboardRows(gameTypeId: number, limit = 100) {
 }
 
 export async function getProfileStatsRow(userId: string, gameTypeId: number) {
-  const aggregateRow = db
+  const aggregateRow = await getDb()
     .select({
       highestScore: sql<number>`MAX(${playedGames.bps})`,
       averageScore: avg(playedGames.bps),
@@ -78,7 +100,7 @@ export async function getProfileStatsRow(userId: string, gameTypeId: number) {
     return null;
   }
 
-  const rankRows = db
+  const rankRows = await getDb()
     .select({
       userId: playedGames.userId,
       bestScore: sql<number>`MAX(${playedGames.bps})`,
@@ -102,38 +124,8 @@ export async function getProfileStatsRow(userId: string, gameTypeId: number) {
   };
 }
 
-export async function refreshProfileStats(userId: string, gameTypeId: number) {
-  const raw = await getProfileStatsRow(userId, gameTypeId);
-  if (!raw) {
-    return;
-  }
-
-  db
-    .insert(profileStats)
-    .values({
-      profileId: userId,
-      gameTypeId,
-      rank: raw.rank,
-      highestScore: raw.highestScore,
-      averageScore: raw.averageScore,
-      totalGamesPlayed: raw.totalGamesPlayed,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [profileStats.profileId, profileStats.gameTypeId],
-      set: {
-        rank: raw.rank,
-        highestScore: raw.highestScore,
-        averageScore: raw.averageScore,
-        totalGamesPlayed: raw.totalGamesPlayed,
-        updatedAt: new Date(),
-      },
-    })
-    .run();
-}
-
 export async function getProfileStatsFromMaterialized(userId: string, gameTypeId: number) {
-  const row = await db
+  const row = await getDb()
     .select()
     .from(profileStats)
     .where(and(eq(profileStats.profileId, userId), eq(profileStats.gameTypeId, gameTypeId)))

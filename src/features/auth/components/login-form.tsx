@@ -19,10 +19,10 @@ export function LoginForm() {
       body: JSON.stringify({ email, password }),
       headers: { "content-type": "application/json" },
     });
-    const payload = await response.json();
-
     if (!response.ok) {
-      setError(payload.error ?? "Invalid username or password");
+      const payload: unknown = await response.json().catch(() => null);
+      setError(payload && typeof payload === "object" && "error" in payload && typeof payload.error === "string"
+        ? payload.error : "Invalid username or password");
     } else {
       window.location.replace("/play");
       return;

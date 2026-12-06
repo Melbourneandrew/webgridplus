@@ -23,9 +23,16 @@
     "db:seed": "tsx src/infrastructure/db/seed.ts",
     "prepare": "husky",
     "precommit": "npm run typecheck && npm run test:unit",
-    "verify": "npm run typecheck && npm run test:unit && npm run build && npm run test:e2e:smoke"
+    "verify": "npm run typecheck && npm run test:unit && npm run test:migration && npm run build:cf && npm run test:e2e:smoke",
+    "build:cf": "NEXT_PUBLIC_APP_URL=https://webgridplus.com opennextjs-cloudflare build",
+    "preview": "wrangler dev --local",
+    "db:prepare": "wrangler d1 migrations apply DB --local && wrangler d1 execute DB --local --file scripts/seed-local.sql",
+    "test:migration": "python3 -B -m unittest discover -s tests/migration"
   },
   "dependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@noble/hashes": "^2.4.0",
+    "@opennextjs/cloudflare": "^1.20.17",
     "@radix-ui/react-slot": "^1.2.0",
     "argon2": "^0.44.0",
     "autoprefixer": "^10.4.20",
@@ -37,9 +44,10 @@
     "drizzle-kit": "^0.31.0",
     "drizzle-orm": "^0.45.2",
     "jose": "^6.2.8",
-    "next": "^14.2.5",
+    "next": "^15.5.29",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "wrangler": "^4.161.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -51,7 +59,7 @@
     "@types/react": "^18.3.1",
     "@types/react-dom": "^18.3.1",
     "eslint": "^8.57.0",
-    "eslint-config-next": "^14.2.5",
+    "eslint-config-next": "^15.5.29",
     "husky": "^9.1.7",
     "jsdom": "^29.1.1",
     "postcss": "^8.4.49",

@@ -1,12 +1,13 @@
 import { redirect } from "next/navigation";
 
 interface LegacyGamePageProps {
-  searchParams?: {
+  searchParams: Promise<{
     mode?: string | string[];
-  };
+  }>;
 }
 
-export default function LegacyGamePage({ searchParams }: LegacyGamePageProps) {
-  const mode = Array.isArray(searchParams?.mode) ? searchParams.mode[0] : searchParams?.mode;
+export default async function LegacyGamePage({ searchParams }: LegacyGamePageProps) {
+  const { mode: value } = await searchParams;
+  const mode = Array.isArray(value) ? value[0] : value;
   redirect(mode ? `/play?mode=${encodeURIComponent(mode)}` : "/play");
 }
