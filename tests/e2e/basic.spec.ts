@@ -139,3 +139,22 @@ test("signing up logs the user in immediately and persists the session", async (
     expect.arrayContaining([expect.objectContaining({ name: "wgp_access", httpOnly: true })]),
   );
 });
+
+test("an existing account can log in, upload a picture and log out", async ({ request }) => {
+  const account = { email: `auth-${crypto.randomUUID()}@example.test`, password: "test-only-passphrase", displayName: "Staging smoke" };
+  expect((await request.post("/api/auth/signup", { data: account })).ok()).toBeTruthy();
+  expect((await request.post("/api/auth/logout")).ok()).toBeTruthy();
+  expect((await request.post("/api/profile/picture")).status()).toBe(401);
+  expect((await request.post("/api/auth/login", { data: { ...account, password: "incorrect" } })).status()).toBe(400);
+  expect((await request.post("/api/auth/login", { data: account })).ok()).toBeTruthy();
+  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+xK9sAAAAASUVORK5CYII=", "base64");
+  const upload = await request.post("/api/profile/picture", { multipart: {
+    file: { name: "smoke.png", mimeType: "image/png", buffer: bytes },
+  }});
+  expect(upload.status()).toBe(200);
+  const { pictureUrl } = await upload.json() as { pictureUrl: string };
+  const picture = await request.get(pictureUrl);
+  expect(picture.headers()["content-type"]).toBe("image/png");
+  expect(await picture.body()).toEqual(bytes);
+  expect((await request.post("/api/auth/logout")).ok()).toBeTruthy();
+});

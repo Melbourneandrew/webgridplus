@@ -8,3 +8,7 @@ coverage
 playwright-report
 test-results
 .vscode
+.open-next/
+.wrangler/
+.dev.vars*
+!.dev.vars.example

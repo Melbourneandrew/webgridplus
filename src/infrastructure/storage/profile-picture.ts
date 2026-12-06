@@ -1,18 +1,28 @@
-import fs from "fs/promises";
-import path from "path";
-import { randomUUID } from "crypto";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
+
+export const MAX_PROFILE_PICTURE_BYTES = 5 * 1024 * 1024;
 
 export function sanitizeProfilePictureFileName(fileName: string): string {
-  const baseName = path.basename(fileName).normalize("NFKC");
+  const baseName = posix.basename(fileName).normalize("NFKC");
   const sanitized = baseName.replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^-+/, "");
-  return sanitized || "upload";
+  return sanitized.slice(0, 200) || "upload";
 }
 
-export async function saveProfilePicture(fileName: string, data: Buffer): Promise<string> {
-  const safeFileName = sanitizeProfilePictureFileName(fileName);
-  const normalized = path.posix.join("profile-pictures", `${randomUUID()}-${safeFileName}`);
-  const outputPath = path.join(process.cwd(), "public", normalized);
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
-  await fs.writeFile(outputPath, data);
-  return `/${normalized}`;
+// Serve only inert raster images on the application's own origin.
+export function pictureContentType(bytes: Uint8Array): string | null {
+  const startsWith = (...magic: number[]) => magic.every((value, i) => value === bytes[i]);
+  if (startsWith(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png";
+  if (startsWith(255, 216, 255)) return "image/jpeg";
+  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+  if (["GIF87a", "GIF89a"].includes(ascii(0, 6))) return "image/gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+export async function saveProfilePicture(fileName: string, data: ArrayBuffer, contentType: string) {
+  const name = randomUUID() + "-" + sanitizeProfilePictureFileName(fileName);
+  await getCloudflareContext().env.PROFILE_PICTURES.put(name, data, { httpMetadata: { contentType } });
+  return "/profile-pictures/" + name;
 }

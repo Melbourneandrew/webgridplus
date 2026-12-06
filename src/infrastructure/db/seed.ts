@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { hashPassword } from "@/services/auth/passwords";
-import { db } from "./client";
+import { db } from "./vps-client";
 import { gameTypes, profiles, users } from "./schema";
 import { count } from "drizzle-orm";
 

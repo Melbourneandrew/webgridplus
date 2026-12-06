@@ -3,15 +3,15 @@ import { gameModes, parseGameMode } from "@/domain/game/modes";
 import { GameShell } from "@/features/game/components/game-shell";
 
 interface PlayPageProps {
-  searchParams?: {
+  searchParams: Promise<{
     mode?: string | string[];
-  };
+  }>;
 }
 
 export const metadata: Metadata = {
   title: "Play",
 };
 
-export default function PlayPage({ searchParams }: PlayPageProps) {
-  return <GameShell defaultMode={parseGameMode(searchParams?.mode)} availableModes={gameModes} />;
+export default async function PlayPage({ searchParams }: PlayPageProps) {
+  return <GameShell defaultMode={parseGameMode((await searchParams).mode)} availableModes={gameModes} />;
 }
