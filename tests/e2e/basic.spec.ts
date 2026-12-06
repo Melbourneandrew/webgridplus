@@ -158,3 +158,59 @@ test("an existing account can log in, upload a picture and log out", async ({ re
   expect(await picture.body()).toEqual(bytes);
   expect((await request.post("/api/auth/logout")).ok()).toBeTruthy();
 });
+
+test("overlapping refresh requests keep the same browser session", async ({ request }) => {
+  const signup = await request.post("/api/auth/signup", {
+    data: { email: `parallel-${crypto.randomUUID()}@example.test`, password: "synthetic-password", displayName: "Parallel smoke" },
+  });
+  expect(signup.status()).toBe(200);
+  const original = (await request.storageState()).cookies.find(c => c.name === "wgp_refresh")!;
+  const responses = await Promise.all(Array.from({ length: 4 }, () => request.get("/api/auth/refresh?returnTo=/play", {
+    headers: { Cookie: `wgp_refresh=${original.value}` }, maxRedirects: 0,
+  })));
+  const successors = new Set<string>();
+  const accessTokens = new Set<string>();
+  for (const response of responses) {
+    expect(response.status()).toBe(307);
+    expect(new URL(response.headers().location, response.url()).pathname).toBe("/play");
+    for (const [name, bucket] of [["wgp_refresh", successors], ["wgp_access", accessTokens]] as const) {
+      const pair = response.headersArray().filter(h => h.name.toLowerCase() === "set-cookie")
+        .map(h => h.value.split(";")[0]).find(pair => pair.startsWith(name + "="));
+      expect(Boolean(pair && pair.length > name.length + 1)).toBeTruthy();
+      bucket.add(pair!);
+    }
+  }
+  expect(successors.size).toBe(1);
+  expect(accessTokens.size).toBe(1);
+});
+
+test("concurrent refresh retries converge and stop after the grace period", async ({ request }) => {
+  test.setTimeout(45_000);
+  const signup = await request.post("/api/auth/signup", { data: {
+    email: `rotation-${crypto.randomUUID()}@example.test`, password: "test-only-passphrase", displayName: "Rotation test",
+  }});
+  expect(signup.ok()).toBe(true);
+  const original = (await request.storageState()).cookies.find(({ name }) => name === "wgp_refresh")!;
+  const retry = (value: string) => request.get("/api/auth/refresh?returnTo=/play", {
+    headers: { cookie: `wgp_refresh=${value}` }, maxRedirects: 0,
+  });
+  const results = await Promise.all(Array.from({ length: 5 }, () => retry(original.value)));
+  const pairs = results.map((res) => {
+    expect(new URL(res.headers().location).pathname).toBe("/play");
+    return res.headersArray().filter(({ name }) => name.toLowerCase() === "set-cookie")
+      .map(({ value }) => value.split(";")[0]).sort();
+  });
+  expect(pairs[0]).toHaveLength(2);
+  for (const pair of pairs) expect(pair).toEqual(pairs[0]);
+  const successor = pairs[0].find((cookie) => cookie.startsWith("wgp_refresh="))!.slice("wgp_refresh=".length);
+  expect(successor).not.toBe(original.value);
+
+  // Wait until the original token's 10s retry window closes; replays do not
+  // extend it. Explicit cookies mimic independent clients and Worker isolates.
+  await expect.poll(async () => new URL((await retry(original.value)).headers().location).pathname,
+    { timeout: 17_000, intervals: [1000] }).toBe("/login");
+  expect(new URL((await retry(successor)).headers().location).pathname).toBe("/play");
+  // A logout racing the latest rotation may carry its immediate predecessor.
+  expect((await request.post("/api/auth/logout", { headers: { cookie: `wgp_refresh=${successor}` } })).ok()).toBe(true);
+  expect(new URL((await retry(successor)).headers().location).pathname).toBe("/login");
+});

@@ -79,31 +79,37 @@ export async function getAccessSessionUser(accessTokenHash: string) {
   return getUserById(session.userId);
 }
 
-export async function getRefreshSessionUser(refreshTokenHash: string) {
-  const session = await getDb().select().from(sessions).where(eq(sessions.refreshTokenHash, refreshTokenHash)).get();
-  if (!session || session.refreshExpiresAt <= new Date()) return null;
-  return getUserById(session.userId);
+export async function findRefreshSession(refreshTokenHash: string, since?: Date) {
+  const row = await getDb().select({
+    user: { id: users.id, displayName: users.displayName, email: users.email },
+    accessTokenHash: sessions.accessTokenHash,
+    refreshExpiresAt: sessions.refreshExpiresAt,
+    rotatedAt: sessions.rotatedAt,
+  }).from(sessions).innerJoin(users, eq(users.id, sessions.userId)).where(and(
+    eq(sessions.refreshTokenHash, refreshTokenHash),
+    gt(sessions.refreshExpiresAt, new Date()),
+    since && gt(sessions.rotatedAt, since),
+  )).get();
+  return row ?? null;
 }
 
 export async function rotateSession(
   refreshTokenHash: string,
-  tokens: { accessTokenHash: string; accessExpiresAt: Date; refreshTokenHash: string }
+  tokens: { accessTokenHash: string; accessExpiresAt: Date; refreshTokenHash: string; rotatedAt: Date }
 ) {
-  // The old hash and expiry are checked by the write itself. Across isolates,
-  // only one caller can exchange a given refresh token.
-  const now = new Date();
-  const row = await getDb().update(sessions)
-    .set({ ...tokens, rotatedAt: now })
-    .where(and(eq(sessions.refreshTokenHash, refreshTokenHash), gt(sessions.refreshExpiresAt, now)))
-    .returning({ userId: sessions.userId })
-    .get();
-  return row ? getUserById(row.userId) : null;
+  const row = await getDb().update(sessions).set(tokens)
+    .where(and(eq(sessions.refreshTokenHash, refreshTokenHash), gt(sessions.refreshExpiresAt, new Date())))
+    .returning({ id: sessions.id }).get();
+  return Boolean(row);
 }
 
-export async function destroySessionByTokenHash(tokenHash: string) {
+export async function destroySessionByTokenHash(tokenHash: string, retry?: { hash: string; since: Date }) {
   await getDb().delete(sessions)
-    .where(or(eq(sessions.accessTokenHash, tokenHash), eq(sessions.refreshTokenHash, tokenHash)))
-    .run();
+    .where(or(
+      eq(sessions.accessTokenHash, tokenHash),
+      eq(sessions.refreshTokenHash, tokenHash),
+      retry && and(eq(sessions.refreshTokenHash, retry.hash), gt(sessions.rotatedAt, retry.since)),
+    )).run();
 }
 
 export async function getProfile(userId: string) {

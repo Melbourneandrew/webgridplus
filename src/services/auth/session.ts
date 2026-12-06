@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "crypto";
+import { createHmac, randomBytes, randomUUID } from "crypto";
 import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
@@ -6,7 +6,7 @@ import {
   createSession,
   createUser,
   destroySessionByTokenHash,
-  getRefreshSessionUser,
+  findRefreshSession,
   getUserByEmail,
   rotateSession,
   verifyPassword,
@@ -46,11 +46,19 @@ type RefreshResult = {
   tokens: TokenPair;
 } | null;
 
-const REFRESH_DEDUPLICATION_MS = 10_000;
-const refreshRotations = new Map<
-  string,
-  { expiresAt: number; result: Promise<RefreshResult> }
->();
+const REFRESH_RETRY_MS = 10_000;
+
+function retrySince() {
+  return new Date(Date.now() - REFRESH_RETRY_MS);
+}
+
+// Domain-separated HMACs let different Workers reproduce the winning token
+// pair without storing bearer tokens in D1 or in cross-request process memory.
+function deriveToken(purpose: "successor" | "access-jti", token: string) {
+  return createHmac("sha256", jwtSecret())
+    .update(`webgridplus/refresh/v1/${purpose}/${token}`)
+    .digest("base64url");
+}
 
 function newToken() {
   return randomBytes(32).toString("base64url");
@@ -68,15 +76,15 @@ function jwtSecret() {
   return new TextEncoder().encode(secret);
 }
 
-async function issueAccessToken(user: AuthenticatedUser) {
+async function issueAccessToken(user: AuthenticatedUser, issuedAt = Math.floor(Date.now() / 1000), jti: string = randomUUID()) {
   return new SignJWT({ email: user.email, displayName: user.displayName })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setSubject(user.id)
     .setIssuer(JWT_ISSUER)
     .setAudience(JWT_AUDIENCE)
-    .setJti(randomUUID())
-    .setIssuedAt()
-    .setExpirationTime(`${ACCESS_TTL_SECONDS}s`)
+    .setJti(jti)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + ACCESS_TTL_SECONDS)
     .sign(jwtSecret());
 }
 
@@ -126,39 +134,46 @@ async function createAuthSession(user: AuthenticatedUser) {
   return tokens;
 }
 
-async function rotateRefreshToken(refreshTokenHash: string): Promise<RefreshResult> {
-  const storedUser = await getRefreshSessionUser(refreshTokenHash);
-  if (!storedUser) return null;
-  const authenticatedUser = toAuthenticatedUser(storedUser);
-  const tokens = await issueTokenPair(authenticatedUser);
-  const user = await rotateSession(refreshTokenHash, {
-    accessTokenHash: hashAuthToken(tokens.accessToken),
-    accessExpiresAt: tokens.accessExpiresAt,
-    refreshTokenHash: hashAuthToken(tokens.refreshToken),
-  });
-  return user ? { user: toAuthenticatedUser(user), tokens } : null;
-}
+export async function refreshAuthSession(refreshToken: string): Promise<RefreshResult> {
+  const oldHash = hashAuthToken(refreshToken);
+  const successor = deriveToken("successor", refreshToken);
+  const successorHash = hashAuthToken(successor);
 
-export function refreshAuthSession(refreshToken: string): Promise<RefreshResult> {
-  const refreshTokenHash = hashAuthToken(refreshToken);
-  const now = Date.now();
-  for (const [hash, rotation] of refreshRotations) {
-    if (rotation.expiresAt <= now) refreshRotations.delete(hash);
+  async function tokensFor(user: AuthenticatedUser, rotatedAt: Date, refreshExpiresAt: Date): Promise<TokenPair> {
+    const issuedAt = Math.floor(rotatedAt.getTime() / 1000);
+    return {
+      accessToken: await issueAccessToken(user, issuedAt, deriveToken("access-jti", successor)),
+      accessExpiresAt: new Date((issuedAt + ACCESS_TTL_SECONDS) * 1000),
+      refreshToken: successor,
+      refreshExpiresAt,
+    };
   }
 
-  const existing = refreshRotations.get(refreshTokenHash);
-  if (existing) return existing.result;
+  const current = await findRefreshSession(oldHash);
+  if (current) {
+    const rotatedAt = new Date();
+    const tokens = await tokensFor(current.user, rotatedAt, current.refreshExpiresAt);
+    if (await rotateSession(oldHash, {
+      accessTokenHash: hashAuthToken(tokens.accessToken),
+      accessExpiresAt: tokens.accessExpiresAt,
+      refreshTokenHash: successorHash,
+      rotatedAt,
+    })) return { user: current.user, tokens };
+  }
 
-  const result = rotateRefreshToken(refreshTokenHash);
-  refreshRotations.set(refreshTokenHash, {
-    expiresAt: now + REFRESH_DEDUPLICATION_MS,
-    result,
-  });
-  return result;
+  // A concurrent request may already have rotated this predecessor. A retry
+  // never writes, extends the grace period, or revives a revoked session.
+  const winner = await findRefreshSession(successorHash, retrySince());
+  if (!winner) return null;
+  const tokens = await tokensFor(winner.user, winner.rotatedAt, winner.refreshExpiresAt);
+  return hashAuthToken(tokens.accessToken) === winner.accessTokenHash ? { user: winner.user, tokens } : null;
 }
 
 export async function revokeAuthSession(accessToken?: string, refreshToken?: string) {
-  if (refreshToken) await destroySessionByTokenHash(hashAuthToken(refreshToken));
+  if (refreshToken) await destroySessionByTokenHash(hashAuthToken(refreshToken), {
+    hash: hashAuthToken(deriveToken("successor", refreshToken)),
+    since: retrySince(),
+  });
   else if (accessToken) await destroySessionByTokenHash(hashAuthToken(accessToken));
 }
 
