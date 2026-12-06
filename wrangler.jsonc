@@ -38,6 +38,12 @@
   "env": {
     "production": {
       "name": "webgridplus-production",
+      "routes": [
+        {
+          "pattern": "webgridplus.com/*",
+          "zone_name": "webgridplus.com"
+        }
+      ],
       "workers_dev": false,
       "preview_urls": false,
       "services": [

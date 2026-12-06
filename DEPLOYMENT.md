@@ -1,34 +1,33 @@
 # Deployment
 
-Production deploys are sourced from GitHub's `main` branch. Local working-tree
-files are never copied to the server.
-
-1. Develop on a branch and run `npm run verify`.
-2. Commit and push the branch.
-3. Open a pull request and merge it into `main` after checks pass.
-4. Update the local checkout so it contains the merged `origin/main` commit.
-5. Run `./scripts/deploy-vps.sh`.
-
-The local script resolves the exact `origin/main` commit SHA. The VPS entrypoint
-fetches GitHub, verifies that SHA belongs to `origin/main`, checks it out in a
-server-side repository, synchronizes that checkout while preserving production
-secrets and persistent data, builds, restarts PM2, and runs health checks.
-
-The deployed revision is recorded at
-`/var/www/html/webgridplus-next/.deployed-commit`.
+The production Next.js application runs on Cloudflare Workers with OpenNext,
+D1 and R2. Each deployment uses the exact verified revision from GitHub's
+`origin/main`. The pre-migration Hetzner installation is a rollback archive.
+Keep it pinned to its recorded SHA
+(`/var/www/html/webgridplus-next/.deployed-commit`). The Cloudflare revision
+requires Worker bindings and cannot run as a standalone PM2 application.
+Do not run the legacy VPS deployment scripts against current main.
+The initial restricted backup on Hetzner is
+`/var/backups/webgridplus/20261206T004131Z`. Use the separately timestamped
+final cutover snapshot for reconciliation and retain both backups.
 
 ## Cloudflare Workers
-
-The origin instructions above describe the pre-migration revision. Keep the VPS
-pinned to its recorded revision for rollback. The Cloudflare version requires
-Workers bindings and cannot run as a standalone PM2 application.
 
 Use Node 22 and npm ci. Copy .dev.vars.example to .dev.vars for local Next.js
 development, then run npm run db:prepare. The Worker uses OpenNext, D1 and R2.
 The default Wrangler configuration targets synthetic staging. The production
 environment has separate storage, no workers.dev endpoint and no preview URLs.
-A production custom domain must be added to its routes at cutover. Never point
-staging at the live database or give it the production signing key.
+Wrangler manages a production Workers Route on `webgridplus.com/*` in the
+`webgridplus.com` zone. It covers only the apex and leaves `www`, mail and
+other subdomains alone. Staging has no zone routes. Never point staging at
+the live database or give it the production signing key.
+
+The route and DNS proxy are separate controls. Deploying the production
+revision installs the route. Traffic reaches it only when requests resolve to
+Cloudflare's proxy. Preserve the origin address on the apex A record and
+enable its proxy separately at cutover. Keep it DNS-only during preparation.
+If it is already proxied, deploying this routing config can switch traffic
+immediately. Check the live DNS and route state before each cutover step.
 
 Run npm run verify in the feature worktree and merge the PR after verification.
 From a clean worktree on the merged origin/main revision, run
@@ -54,24 +53,39 @@ exact key for production and generate a separate key for staging.
    and catch-all settings. Reproduce and verify unrelated services before
    changing delegation. Namecheap free forwarding depends on its nameservers.
 4. Fence writes at both ends before final sync. For example stop only the
-   webgridplus-next PM2 process while the production Worker has no public route.
+   webgridplus-next PM2 process and keep the production Worker unreachable
+   from the public hostname until reconciliation is complete.
    Take a fresh online backup, repeat the upload inventory, copy any pictures
    with their original basenames, and verify bytes. Prepare a new import with
    --base INITIAL to reject unexpected target changes. Verify every row against
    the final snapshot before routing traffic. Keep stale-DNS clients from
-   writing to the old SQLite store.
+   writing to the old SQLite store. Once parity is confirmed, verify the
+   production route is installed, enable proxying for the apex A record, and
+   check the Worker through the public hostname. The cutover vhost on Hetzner
+   forwards stale-DNS requests to a verified Cloudflare IP with TLS hostname
+   verification for webgridplus.com. Keep the WebGridPlus PM2 process stopped
+   so clients resolving either address use the same database.
 5. Verify external DNS and the HTTPS certificate, home and mode navigation,
    public leaderboard/profile data and auth behavior. Check that only one backend
    accepts writes. Record the Worker version and final snapshots.
 
 ### Rollback
 
-Before the first Cloudflare write, restore the saved web DNS configuration and
-restart the pinned origin. After any Cloudflare write, first fence the Worker,
-export and verify D1, restore the reconciled SQLite snapshot while PM2 is stopped,
+Fence Worker writes before changing the serving backend. Before the first
+Cloudflare write, the verified final origin snapshot can be reused. After any
+Cloudflare write, export and verify D1, restore the reconciled SQLite snapshot
+while PM2 is stopped,
 and copy new R2 pictures into the original public/profile-pictures directory.
 Verify schema, records, sequences, file bytes and the original signing secret
-before reopening the origin. Never switch to a stale database for rollback.
+before reopening the origin. Keep public writes fenced while restoring the
+archived origin vhost and starting the pinned WebGridPlus PM2 application.
+Check the origin directly using HTTPS with the apex hostname. Leaving the
+cutover vhost in place while disabling the Worker route can loop requests
+between Hetzner and Cloudflare. Restore the apex proxy and route state recorded
+before cutover, account for cached DNS, and verify public HTTPS and writes on
+the origin. Leave unrelated DNS and email untouched. The checked-in production
+route returns on the next production deploy. Suspend those deploys during
+rollback or merge the intended rollback routing change before resuming them.
 
 For first deployment, WORKER_SECRETS_JSON may point to a private JSON file
 outside the worktree containing only SESSION_SECRET. Wrangler uploads it with
