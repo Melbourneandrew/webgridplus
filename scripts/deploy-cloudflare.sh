@@ -18,4 +18,4 @@ npm run verify
 if [[ -n "${WORKER_SECRETS_JSON:-}" ]]; then
   env_args+=(--secrets-file "$WORKER_SECRETS_JSON")
 fi
-npx --no-install wrangler deploy "${env_args[@]}" --keep-vars --message "Verified origin/main $sha" --tag "${sha:0:12}"
+npx --no-install wrangler deploy --no-autoconfig --config wrangler.jsonc "${env_args[@]}" --keep-vars --message "Verified origin/main $sha" --tag "${sha:0:12}"
